@@ -3,8 +3,8 @@
 > **Plantilla.** Copia este archivo a la raíz del repositorio de tu equipo y responde cada sección. Sé breve y concreto: 1 a 2 párrafos por pregunta, con números donde puedas. El jurado lo lee durante la preselección.
 
 **Integrantes:** Treysi Luanna Lucero Puse Taboada, Adriano Daniel Velez Culquipoma, Kimberlym Makarena Bonilla Gastulo, Luis Enrique Pérez Pérez
-**Producto:** [link al aplicativo o "se ejecuta en local, ver README"]
-**Video pitch:** [link]
+**Producto:** -
+**Video pitch:** -
 
 ---
 
