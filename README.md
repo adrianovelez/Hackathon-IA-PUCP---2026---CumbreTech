@@ -4,6 +4,7 @@
 **Reto:** Downscaling meteorológico en la Cordillera Blanca (GFS ~27 km → 3 km)  
 **Integrantes:** Treysi Luanna Lucero Puse Taboada, Adriano Daniel Velez Culquipoma, Kimberlym Makarena Bonilla Gastulo 
 , Luis Enrique Pérez Pérez 
+
 **Video pitch:** - 
 
 **AgroAndes 3K** convierte pronósticos meteorológicos globales de GFS (~27 km) en mapas y alertas locales de alta resolución (~3 km) para `RH` (%), `T` (K / °C), `U` (m/s) y `V` (m/s) en la Cordillera Blanca y el Callejón de Huaylas, apoyando a productores agrícolas, asociaciones de riego y técnicos locales a anticipar heladas, planificar ventanas de riego y evitar aplicaciones foliares con viento fuerte.
