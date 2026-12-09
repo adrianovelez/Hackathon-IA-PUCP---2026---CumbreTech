@@ -2,8 +2,6 @@
 
 Integrantes: Treysi Luanna Lucero Puse Taboada, Adriano Daniel Velez Culquipoma, Luis Enrique Pérez Pérez, Kimberlym Makarena Bonilla Gastulo 
 
-Producto: https://colab.research.google.com/drive/1n3jN_B_MFP8V_-sIF_TMhZwJCe9krrWJ?usp=sharing
-
 Video pitch: https://youtu.be/doTWHpyi6YI
 
 ## 1. ¿Qué modelo o arquitectura usaron?
