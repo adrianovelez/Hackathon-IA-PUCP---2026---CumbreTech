@@ -24,12 +24,10 @@
     ├── gfs_forecast.py            ← descarga y caché del pronóstico GFS (Open-Meteo)
     └── ejemplo_producto.py        ← flujo punta a punta: GFS → modelo → alertas/mapas
 
-# Instalación
 python -m venv .venv
 source .venv/bin/activate   # En Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-# Ejecución
 python app/ejemplo_producto.py --horas 24
 # Fechas pasadas (opcional):
 python app/ejemplo_producto.py --desde 2026-07-01 --hasta 2026-07-02
