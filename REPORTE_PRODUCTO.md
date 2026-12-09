@@ -1,8 +1,8 @@
 # Reporte del producto · CumbreTech
 
 Integrantes: Treysi Luanna Lucero Puse Taboada, Adriano Daniel Velez Culquipoma, Luis Enrique Pérez Pérez, Kimberlym Makarena Bonilla Gastulo 
-Producto: -
-Video pitch: -
+Producto: https://colab.research.google.com/drive/1n3jN_B_MFP8V_-sIF_TMhZwJCe9krrWJ?usp=sharing
+Video pitch: https://youtu.be/doTWHpyi6YI
 
 ## 1. ¿Qué modelo o arquitectura usaron?
 Utilizamos una arquitectura neuronal convolucional (`Net`) orientada a downscaling espacial sobre la Cordillera Blanca, combinando la grilla gruesa del pronóstico GFS (17 × 13 en ventanas de 3 pasos temporales con codificación cíclica de la hora UTC) con el Modelo Digital de Elevación (DEM) y parámetros estáticos aprendibles para reconstruir la malla fina de 70 × 35 a ~3 km en las variables `RH`, `T`, `U` y `V`.
