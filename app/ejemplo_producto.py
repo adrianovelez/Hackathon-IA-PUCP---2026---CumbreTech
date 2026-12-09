@@ -2,10 +2,6 @@
 AgroAndes 3K (Equipo CumbreTech) · Flujo punta a punta para agricultura altoandina.
 
     GFS actual (Open-Meteo) -> modelo de downscaling (3 km) -> alertas agrícolas
-
-Genera en app/salidas/alerta_heladas.png un panel con:
-  1. Temperatura mínima proyectada (°C) a resolución de 3 km.
-  2. Zonas con riesgo de helada (< 0 °C) sobre el relieve (DEM) y recomendación operativa.
 """
 import argparse
 import os
@@ -13,6 +9,9 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
 from gfs_forecast import LATS as GFS_LATS, LONS as GFS_LONS, get_gfs_forecast, make_windows
 
@@ -22,41 +21,95 @@ RAIZ = APP.parent
 
 
 # ===========================================================================
-# 1. CONECTA AQUÍ TU ARQUITECTURA EXACTA DE KAGGLE
+# 1. ARQUITECTURA EXACTA DE KAGGLE + PARÁMETROS DE PREPROCESO
 # ===========================================================================
-# Copia aquí la clase `nn.Module` (ej. `class MiModelo(nn.Module): ...`) y las
-# constantes/estadísticos de normalización de tu notebook `submission_notebook.ipynb`.
+# TODO: Si deseas inferencia neuronal pura con modelo_downscaling.pt, pega aquí
+# desde tu notebook:
+#   - mu_x, sd_x y la función to_t(...)
+#   - gx, gy (para construir GRID)
+#   - climatology(Y, t) o el arreglo clim_trn de forma (24, 70, 35, 4)
 
-def predecir(Xw, static):
+def hour_from_times(t):
+    return np.array([int(str(k)[-2:]) for k in t], dtype=np.int64)
+
+
+class Net(nn.Module):
+    def __init__(self, w=64):
+        super().__init__()
+        self.enc = nn.Sequential(
+            nn.Conv2d(14, w, 3, padding=1),
+            nn.GELU(),
+            nn.Conv2d(w, w, 3, padding=1),
+            nn.GELU(),
+        )
+        self.static = nn.Parameter(torch.zeros(1, 8, 70, 35))
+        self.dec = nn.Sequential(
+            nn.Conv2d(w + 9, w, 3, padding=1),
+            nn.GELU(),
+            nn.Conv2d(w, w, 3, padding=1),
+            nn.GELU(),
+            nn.Conv2d(w, 4, 1),
+        )
+
+    def forward(self, x, h, grid, dem_t):  # x: (B, 3, 17, 13, 4), h: (B,) hora UTC
+        B = x.shape[0]
+        x = x.permute(0, 1, 4, 2, 3).reshape(B, 12, 17, 13)
+        ang = 2 * np.pi * h / 24
+        hh = torch.stack([torch.sin(ang), torch.cos(ang)], 1)[..., None, None].expand(B, 2, 17, 13)
+        f = self.enc(torch.cat([x, hh], 1))
+        f = F.grid_sample(f, grid.expand(B, -1, -1, -1), align_corners=True)
+        f = torch.cat([f, dem_t.expand(B, -1, -1, -1), self.static.expand(B, -1, -1, -1)], 1)
+        return self.dec(f).permute(0, 2, 3, 1)
+
+
+def predecir(Xw, static, times=None, bs=128):
     """
     Entrada:
       Xw     : (N, 3, 17, 13, 4) ventanas [t-2, t-1, t] de GFS (RH %, T K, U m/s, V m/s).
       static : diccionario de static.npz (dem, wrf_lats, wrf_lons, ...).
+      times  : arreglo opcional (N,) en formato 'YYYYMMDDHH' (UTC).
     Salida:
       Y      : (N, 70, 35, 4) mapas a 3 km (RH %, T K, U m/s, V m/s), fila 0 = sur.
     """
-    ruta_pesos = RAIZ / "models" / "modelo.pt"
+    ruta_pesos = RAIZ / "models" / "modelo_downscaling.pt"
+    dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
-    # --- BLOQUE PARA TU MODELO DE KAGGLE ---
-    # Una vez pegues tu clase de red neuronal arriba, descomenta y ajusta esto:
-    #
-    # import torch
-    # device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    # modelo = MiModelo(...).to(device)
-    # modelo.load_state_dict(torch.load(ruta_pesos, map_location=device))
-    # modelo.eval()
-    # with torch.no_grad():
-    #     # 1) Preprocesa y normaliza Xw y static["dem"] igual que en tu notebook
-    #     # 2) Ejecuta pred = modelo(...)
-    #     # 3) Desnormaliza y asegura forma (N, 70, 35, 4) con RH recortado a [0, 100]
-    #     return Y_pred
+    dem_np = static["dem"].astype(np.float32)
+    dem_t = torch.tensor((dem_np - dem_np.mean()) / (dem_np.std() + 1e-8), dtype=torch.float32, device=dev)[None, None]
 
-    # --- RESPALDO TEMPORAL (reemplazar por tu modelo de arriba antes de entregar) ---
+    # Si pegaste gx, gy, mu_x, sd_x, to_t y clim_trn desde tu notebook, usa el modelo neuronal:
+    if (
+        os.path.exists(ruta_pesos)
+        and all(name in globals() for name in ("gx", "gy", "mu_x", "sd_x", "to_t", "clim_trn"))
+    ):
+        grid = torch.tensor(np.stack([gx, gy], -1)[None], dtype=torch.float32, device=dev)
+        modelo = Net(w=64).to(dev)
+        modelo.load_state_dict(torch.load(ruta_pesos, map_location=dev))
+        modelo.eval()
+
+        t_arr = times if times is not None else np.array(["2026070100"] * len(Xw))
+        hrs = hour_from_times(t_arr)
+
+        out = []
+        with torch.no_grad():
+            for s in range(0, len(Xw), bs):
+                w_sub = Xw[s:s + bs]
+                h_sub = hrs[s:s + bs]
+                x_in = to_t((w_sub - mu_x) / sd_x).to(dev)
+                h_in = torch.tensor(h_sub, dtype=torch.float32, device=dev)
+                pred_norm = modelo(x_in, h_in, grid, dem_t).cpu().numpy()
+                pred = clim_trn[h_sub] + pred_norm
+                out.append(pred)
+
+        Y = np.concatenate(out, axis=0).astype(np.float32)
+        Y[..., 0] = np.clip(Y[..., 0], 0.0, 100.0)
+        return Y
+
+    # Respaldo base si aún no pegas gx, gy, mu_x, sd_x, to_t y clim_trn:
     Xt = Xw[:, -1]
     Y = _interpolar_a_wrf(Xt, static["wrf_lats"], static["wrf_lons"])
-    dem = static["dem"].astype(np.float32)
-    dem_suave = _suavizar(dem, k=9)
-    Y[..., 1] -= 0.0065 * (dem - dem_suave)
+    dem_suave = _suavizar(dem_np, k=9)
+    Y[..., 1] -= 0.0065 * (dem_np - dem_suave)
     return Y
 
 
@@ -64,7 +117,6 @@ def predecir(Xw, static):
 # 2. LÓGICA DE PRODUCTO: ALERTAS DE HELADA Y RECOMENDACIONES AGRÍCOLAS
 # ===========================================================================
 def alerta_heladas(Y, times, umbral_c=0.0):
-    """Calcula temperatura mínima (°C), hora en Lima y máscara de helada."""
     T_c = Y[..., 1] - 273.15
     tmin = T_c.min(axis=0)
     hora_min = np.asarray(times)[T_c.argmin(axis=0)]
@@ -73,7 +125,6 @@ def alerta_heladas(Y, times, umbral_c=0.0):
 
 
 def resumen_operativo_agricola(Y, helada):
-    """Genera una recomendación práctica de riego/pulverización según RH y viento."""
     rh_media = float(Y[..., 0].mean())
     viento_ms = float(np.sqrt(Y[..., 2] ** 2 + Y[..., 3] ** 2).mean())
     pct_helada = float(100.0 * helada.mean())
@@ -131,7 +182,6 @@ def guardar_mapa(tmin, helada, static, titulo, ruta):
 
 
 def _interpolar_a_wrf(Xt, wrf_lats, wrf_lons):
-    """Bilineal por coordenadas: (N, 17, 13, 4) GFS -> (N, 70, 35, 4) WRF (fila 0 = sur)."""
     lat_g = GFS_LATS[::-1]
     Xs = Xt[:, ::-1]
     fi = np.interp(wrf_lats, lat_g, np.arange(len(lat_g)))
@@ -175,7 +225,7 @@ def main():
         X, times = get_gfs_forecast(forecast_hours=a.horas, cache_path=str(APP / "gfs_cache.npz"))
 
     Xw, times = make_windows(X, times)
-    Y = predecir(Xw, static)
+    Y = predecir(Xw, static, times=times)
     assert Y.shape[1:] == (70, 35, 4), f"predecir() debe devolver (N, 70, 35, 4), devolvió {Y.shape}"
 
     tmin, hora_min, helada = alerta_heladas(Y, times)
@@ -202,3 +252,9 @@ def main():
 
 if __name__ == "__main__":
     main()
+```[cite: 7, 9, 10]
+
+### Cómo pegarlo en GitHub
+1. Entra a la carpeta `app/` en tu repositorio y abre `ejemplo_producto.py`[cite: 3].
+2. Haz clic en el ícono del lápiz (**Edit this file**).
+3. Selecciona todo (`Ctrl + A`), pega el código de arriba y haz clic en **Commit changes**.
